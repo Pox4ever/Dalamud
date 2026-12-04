@@ -2,8 +2,10 @@
 # so launching the game from XIVLauncher loads it. Run through install.cmd.
 $ErrorActionPreference = 'Stop'
 
-$DalamudVersion = '15.0.4.1'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$versionFile = Join-Path $here 'version.txt'
+if (-not (Test-Path $versionFile)) { Write-Host "version.txt is missing next to this script." -ForegroundColor Red; exit 1 }
+$DalamudVersion = (Get-Content $versionFile -Raw).Trim()
 $xl = Join-Path $env:APPDATA 'XIVLauncher'
 $hooks = Join-Path $xl "addon\Hooks\$DalamudVersion"
 $backup = Join-Path $hooks 'capture-hiding-backup'
