@@ -56,12 +56,12 @@ try {
     }
 
     Invoke-Git switch $Branch
-    & git -C $repo fetch --depth 200 origin "refs/tags/${Version}:refs/tags/${Version}"
+    & git -C $repo fetch --depth 200 --no-tags --recurse-submodules=no origin "refs/tags/${Version}:refs/tags/${Version}"
     if ($LASTEXITCODE -eq 0) {
         $commit = (& git -C $repo rev-parse "refs/tags/${Version}^{commit}").Trim()
     } else {
         Write-Host "No tag $Version yet; looking for the 'build: $Version' commit on master"
-        Invoke-Git fetch --depth 200 origin master
+        Invoke-Git fetch --depth 200 --no-tags --recurse-submodules=no origin master
         $commit = (& git -C $repo log FETCH_HEAD --format=%H -1 --grep "^build: $([regex]::Escape($Version))$").Trim()
         if (-not $commit) { Stop-WithMessage "Could not find the source for Dalamud $Version on goatcorp/Dalamud." }
     }
