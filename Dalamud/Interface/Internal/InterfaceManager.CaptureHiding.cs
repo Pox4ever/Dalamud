@@ -203,8 +203,15 @@ internal unsafe partial class InterfaceManager
     private static int CaptureHidingPresentDetour(IDXGISwapChain* swapChain, uint syncInterval, uint flags)
     {
         var hook = captureHidingPresentHook!;
-        if (captureHidingOwner is { } owner && owner.RenderDalamudCheckAndInitialize(swapChain, flags) is { } activeBackend)
+
+        // Only ever draw from the game's main thread. Presentation layers such as NVIDIA Smooth Motion call Present
+        // from their own threads; drawing there runs plugin code concurrently with the game and crashes the driver.
+        if (ThreadSafety.IsMainThread &&
+            captureHidingOwner is { } owner &&
+            owner.RenderDalamudCheckAndInitialize(swapChain, flags) is { } activeBackend)
+        {
             owner.RenderDalamudDraw(activeBackend);
+        }
 
         return hook.Original(swapChain, syncInterval, flags);
     }
@@ -410,7 +417,14 @@ internal unsafe partial class InterfaceManager
         try
         {
             if (!TryResolveSystemDxgiPresent(SwapChainHelper.GameDeviceSwapChain, out var address, out var cache))
+            {
+                // Something presents in place of the game's DXGI swap chain (e.g. NVIDIA Smooth Motion's
+                // NvPresent64.dll, which presents from its own threads). Drawing from the early hook there would draw
+                // off the main thread, so turn it off completely and use the normal hook.
+                Log.Warning("[CaptureHiding] Unavailable this session (NVIDIA Smooth Motion or another presentation layer is active); Dalamud will be visible in captures");
+                ClearCaptureHidingHook();
                 return false;
+            }
 
             if (this.dalamudConfiguration.GameCaptureHidingDxgiPresentCache != cache)
             {
