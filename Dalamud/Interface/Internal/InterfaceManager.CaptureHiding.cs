@@ -35,6 +35,7 @@ internal unsafe partial class InterfaceManager
     private static Hook<DxgiSwapChainPresentDelegate>? captureHidingPresentHook;
     private static nint captureHidingTarget;
     private static InterfaceManager? captureHidingOwner;
+    private static CaptureHidingCompositor? captureHidingCompositor;
 
     private static string SystemDxgiPath => Path.Combine(Environment.SystemDirectory, "dxgi.dll");
 
@@ -204,6 +205,14 @@ internal unsafe partial class InterfaceManager
     {
         var hook = captureHidingPresentHook!;
 
+        // A presentation layer (NVIDIA Smooth Motion) owns the game's swap chain: Dalamud is drawn into a layer from
+        // the normal hook, and pasted here onto every real frame, underneath OBS.
+        if (captureHidingCompositor is { } compositor)
+        {
+            compositor.OnRealPresent(swapChain, flags);
+            return hook.Original(swapChain, syncInterval, flags);
+        }
+
         // Only ever draw from the game's main thread. Presentation layers such as NVIDIA Smooth Motion call Present
         // from their own threads; drawing there runs plugin code concurrently with the game and crashes the driver.
         if (ThreadSafety.IsMainThread &&
@@ -223,6 +232,7 @@ internal unsafe partial class InterfaceManager
             captureHidingOwner = null;
             captureHidingTarget = 0;
             Interlocked.Exchange(ref captureHidingPresentHook, null)?.Dispose();
+            Interlocked.Exchange(ref captureHidingCompositor, null)?.Dispose();
         }
     }
 
@@ -419,10 +429,10 @@ internal unsafe partial class InterfaceManager
             if (!TryResolveSystemDxgiPresent(SwapChainHelper.GameDeviceSwapChain, out var address, out var cache))
             {
                 // Something presents in place of the game's DXGI swap chain (e.g. NVIDIA Smooth Motion's
-                // NvPresent64.dll, which presents from its own threads). Drawing from the early hook there would draw
-                // off the main thread, so turn it off completely and use the normal hook.
-                Log.Warning("[CaptureHiding] Unavailable this session (NVIDIA Smooth Motion or another presentation layer is active); Dalamud will be visible in captures");
-                ClearCaptureHidingHook();
+                // NvPresent64.dll, which presents real and generated frames from its own thread). Dalamud is drawn
+                // from the normal hook into a separate layer, which the hook on the system dxgi Present pastes onto
+                // every real frame, underneath OBS.
+                this.SetupCaptureHidingComposite();
                 return false;
             }
 
@@ -457,5 +467,34 @@ internal unsafe partial class InterfaceManager
             ClearCaptureHidingHook();
             return false;
         }
+    }
+
+    private void SetupCaptureHidingComposite()
+    {
+        Log.Information("[CaptureHiding] The game's swap chain is not a system DXGI one (NVIDIA Smooth Motion or another presentation layer); using composite mode");
+
+        if (captureHidingPresentHook is null)
+        {
+            // No early hook (e.g. Dalamud was injected into a running game). Hook the cached location now; if OBS
+            // got there first, this chains underneath it through its trampoline.
+            var dxgiBase = (nint)global::Windows.Win32.PInvoke.GetModuleHandle(SystemDxgiPath).Value;
+            if (dxgiBase != 0 &&
+                TryParseCache(this.dalamudConfiguration.GameCaptureHidingDxgiPresentCache, out var timeDateStamp, out var sizeOfImage, out var presentRva) &&
+                GetNtHeaders(dxgiBase)->FileHeader.TimeDateStamp == timeDateStamp &&
+                GetNtHeaders(dxgiBase)->OptionalHeader.SizeOfImage == sizeOfImage)
+            {
+                InstallCaptureHidingHook(dxgiBase + (nint)presentRva, "late, composite");
+            }
+        }
+
+        if (captureHidingPresentHook is null)
+        {
+            Log.Warning("[CaptureHiding] Unavailable this session: the location of Present is not known yet. Launch once with Smooth Motion off so it can be learned; Dalamud will be visible in captures until then");
+            ClearCaptureHidingHook();
+            return;
+        }
+
+        lock (CaptureHidingSyncRoot)
+            captureHidingCompositor ??= new CaptureHidingCompositor();
     }
 }

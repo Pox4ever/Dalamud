@@ -115,6 +115,9 @@ internal sealed unsafe class Dx11Win32Backend : IWin32Backend
     /// <inheritdoc/>
     public IImGuiRenderer Renderer => this.imguiRenderer;
 
+    /// <summary>Gets the DX11 renderer.</summary>
+    internal Dx11Renderer Dx11Renderer => this.imguiRenderer;
+
     /// <summary>
     /// Gets the pointer to an instance of <see cref="IDXGISwapChain"/>.
     /// </summary>

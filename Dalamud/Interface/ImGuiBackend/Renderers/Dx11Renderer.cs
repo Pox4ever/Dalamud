@@ -85,6 +85,9 @@ internal unsafe partial class Dx11Renderer : IImGuiRenderer
 
     private ComPtr<IDCompositionDevice> dcompDevice;
 
+    private ID3D11Texture2D* mainViewportRedirectTexture;
+    private ID3D11RenderTargetView* mainViewportRedirectRtv;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="Dx11Renderer"/> class.
     /// </summary>
@@ -162,8 +165,28 @@ internal unsafe partial class Dx11Renderer : IImGuiRenderer
     public void OnPostResize(int width, int height) => this.mainViewport.ResizeBuffers(width, height, false);
 
     /// <inheritdoc/>
-    public void RenderDrawData(ImDrawDataPtr drawData) =>
+    public void RenderDrawData(ImDrawDataPtr drawData)
+    {
+        if (this.mainViewportRedirectRtv is not null)
+        {
+            this.RenderDrawDataInternal(this.mainViewportRedirectTexture, this.mainViewportRedirectRtv, drawData, false);
+            return;
+        }
+
         this.mainViewport.Draw(drawData, this.mainViewport.SwapChain == null);
+    }
+
+    /// <summary>
+    /// Makes the main viewport render into the given texture instead of the swap chain's back buffer, until called
+    /// again with <c>null</c>. Used to draw Dalamud into a separate layer that is composited later.
+    /// </summary>
+    /// <param name="texture">The texture to render to, or <c>null</c> to render to the back buffer again.</param>
+    /// <param name="rtv">A render target view of <paramref name="texture"/>.</param>
+    internal void SetMainViewportRedirect(ID3D11Texture2D* texture, ID3D11RenderTargetView* rtv)
+    {
+        this.mainViewportRedirectTexture = texture;
+        this.mainViewportRedirectRtv = texture is null ? null : rtv;
+    }
 
     /// <summary>
     /// Rebuilds font texture.

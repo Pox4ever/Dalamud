@@ -685,7 +685,19 @@ internal partial class InterfaceManager : IInternalDisposableService
             ImGui.GetIO().ConfigFlags |= ImGuiConfigFlags.ViewportsEnable;
 
         // Call drawing functions, which in turn will call Draw event.
-        activeBackend.Render();
+        // In capture hiding composite mode, the main viewport goes into a layer that is pasted underneath OBS.
+        var compositor = captureHidingCompositor;
+        var dx11Backend = activeBackend as Dx11Win32Backend;
+        var composite = compositor is not null && dx11Backend is not null && compositor.BeginOverlayFrame(dx11Backend);
+        try
+        {
+            activeBackend.Render();
+        }
+        finally
+        {
+            if (composite)
+                compositor!.EndOverlayFrame(dx11Backend!);
+        }
 
         this.PostImGuiRender();
         this.IsMainThreadInPresent = false;
@@ -1159,7 +1171,8 @@ internal partial class InterfaceManager : IInternalDisposableService
         this.dxgiSwapChainHook?.Enable();
 
         // Start drawing from the capture hiding hook, if it was set up (it may already be enabled and passing through).
-        if (captureHidingPresentHook is not null)
+        // In composite mode the normal hook draws, so the capture hiding hook must not.
+        if (captureHidingPresentHook is not null && captureHidingCompositor is null)
             captureHidingOwner = this;
 
         // Set up ReShade callbacks after we are sure we are set
